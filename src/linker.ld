@@ -1,4 +1,4 @@
-ENTRY(_start)
+ENTRY(_start32)
 
 SECTIONS {
   . = 1M;
@@ -8,6 +8,7 @@ SECTIONS {
   }
 
   .text : ALIGN(4K) {
+    *(.multiboot_start)
     *(.text)
     *(.text.*)
   }

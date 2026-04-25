@@ -44,141 +44,75 @@ pub fn initialize() void {
         pd_table[i] = (phys_addr & 0xFFFF_FFE0_0000) | FLAG_PRESENT | FLAG_WRITABLE | FLAG_USER | FLAG_LARGE;
     }
 
-    // Load CR3 with PML4T address
-    loadCR3();
+    // CR3 will be loaded by enablePaging() after PAE is set in CR4
 }
 
 fn loadCR3() void {
     const pml4t_addr: u64 = @intFromPtr(&pml4_table);
     asm volatile (
-        \\ mov %0, %%cr3
+        \\ mov %[addr], %%cr3
         :
-        : "r"(pml4t_addr)
-        : "memory"
+        : [addr] "r" (pml4t_addr),
+        : .{ .memory = true }
     );
 }
 
 pub fn enablePaging() void {
-    // Read CR0
-    var cr0: u64 = undefined;
-    asm volatile (
-        \\ mov %%cr0, %0
-        : "=r"(cr0)
-        :
-        : "memory"
-    );
-
-    // Set PG (bit 31) and WP (bit 16) bits
-    cr0 |= (1 << 31); // PG - Paging
-    cr0 |= (1 << 16); // WP - Write Protect
-
-    // Write back to CR0
-    asm volatile (
-        \\ mov %0, %%cr0
-        :
-        : "r"(cr0)
-        : "memory"
-    );
-
-    // Read CR4
+    // Step 1: Enable PAE, PSE, MCE, OSFXSR, OSXMMEXCPT in CR4
     var cr4: u64 = undefined;
     asm volatile (
-        \\ mov %%cr4, %0
-        : "=r"(cr4)
-        :
-        : "memory"
+        \\ mov %%cr4, %[val]
+        : [val] "=r" (cr4),
     );
-
-    // Set PAE (bit 5), PSE (bit 4), and SMEP/SMAP if desired
-    cr4 |= (1 << 5); // PAE - Physical Address Extension
-    cr4 |= (1 << 4); // PSE - Page Size Extension
-
-    // Write back to CR4
+    cr4 |= (1 << 5);  // PAE - Physical Address Extension
+    cr4 |= (1 << 4);  // PSE - Page Size Extension
+    cr4 |= (1 << 6);  // MCE - Machine Check Exception
+    cr4 |= (1 << 9);  // OSFXSR - FXSAVE/FXRSTOR
+    cr4 |= (1 << 10); // OSXMMEXCPT - Unmasked SSE Exceptions
     asm volatile (
-        \\ mov %0, %%cr4
+        \\ mov %[val], %%cr4
         :
-        : "r"(cr4)
-        : "memory"
+        : [val] "r" (cr4),
     );
 
-    // Enable long mode via EFER MSR (0xC0000080)
-    // Read EFER
+    // Step 2: Load PML4 into CR3 (must come after PAE is set in CR4)
+    loadCR3();
+
+    // Step 3: Enable LME and NXE in EFER MSR (0xC0000080)
     var efer: u64 = undefined;
     asm volatile (
         \\ mov $0xC0000080, %%ecx
         \\ rdmsr
         \\ shl $32, %%rdx
         \\ or %%rax, %%rdx
-        \\ mov %%rdx, %0
-        : "=r"(efer)
-        :
-        : "rax", "rcx", "rdx", "memory"
+        \\ mov %%rdx, %[val]
+        : [val] "=r" (efer),
     );
-
-    // Set LME (bit 8) and NXE (bit 11)
     efer |= (1 << 8);  // LME - Long Mode Enable
     efer |= (1 << 11); // NXE - No-Execute Enable
-
-    // Write back to EFER
+    const efer_low: u32 = @truncate(efer);
+    const efer_high: u32 = @truncate(efer >> 32);
     asm volatile (
-        \\ mov %0, %%rax
-        \\ shr $32, %%rax
-        \\ mov %%rax, %%rdx
-        \\ mov %0, %%rax
-        \\ and $0xFFFFFFFF, %%rax
         \\ mov $0xC0000080, %%ecx
         \\ wrmsr
         :
-        : "r"(efer)
-        : "rax", "rcx", "rdx", "memory"
+        : [low] "{eax}" (efer_low),
+          [high] "{edx}" (efer_high),
     );
 
-    // Set MCE (bit 6), OSFXSR (bit 9), OSXMMEXCPT (bit 10) in CR4
-    var cr4_final: u64 = undefined;
+    // Step 4: Enable PG (paging) and WP in CR0 (must be last for long mode)
+    var cr0: u64 = undefined;
     asm volatile (
-        \\ mov %%cr4, %0
-        : "=r"(cr4_final)
-        :
-        : "memory"
+        \\ mov %%cr0, %[val]
+        : [val] "=r" (cr0),
     );
-    cr4_final |= (1 << 6);  // MCE - Machine Check Exception
-    cr4_final |= (1 << 9);  // OSFXSR - FXSAVE/FXRSTOR
-    cr4_final |= (1 << 10); // OSXMMEXCPT - Unmasked SSE Exceptions
-
+    cr0 |= (1 << 31); // PG - Paging
+    cr0 |= (1 << 16); // WP - Write Protect
     asm volatile (
-        \\ mov %0, %%cr4
+        \\ mov %[val], %%cr0
         :
-        : "r"(cr4_final)
-        : "memory"
-    );
-
-    // Finally, set LME bit in EFER and enable paging
-    // This is done by setting bit 31 (PG) in CR0 which we already did above
-    // But we need to ensure LME was set before enabling PG
-    
-    // Set LME in EFER properly
-    var efer_low: u32 = 0;
-    var efer_high: u32 = 0;
-    asm volatile (
-        \\ mov $0xC0000080, %%ecx
-        \\ rdmsr
-        \\ mov %%eax, %0
-        \\ mov %%edx, %1
-        : "=r"(efer_low), "=r"(efer_high)
-        :
-        : "rax", "rcx", "rdx", "memory"
-    );
-    
-    efer_low |= (1 << 8); // LME
-    
-    asm volatile (
-        \\ mov %0, %%eax
-        \\ mov %1, %%edx
-        \\ mov $0xC0000080, %%ecx
-        \\ wrmsr
-        :
-        : "r"(efer_low), "r"(efer_high)
-        : "rax", "rcx", "rdx", "memory"
+        : [val] "r" (cr0),
+        : .{ .memory = true }
     );
 }
 

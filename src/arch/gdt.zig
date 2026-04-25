@@ -111,10 +111,10 @@ pub fn initialize() void {
 
 fn loadGDT() void {
     asm volatile (
-        \\ lgdt (%0)
+        \\ lgdtq %[ptr]
         :
-        : "r"(&gdt_ptr)
-        : "memory"
+        : [ptr] "m" (gdt_ptr),
+        : .{ .memory = true }
     );
 }
 

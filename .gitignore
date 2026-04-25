@@ -1,6 +1,7 @@
 ```
 # Build artifacts
 zig-cache/
+.zig-cache/
 zig-out/
 *.o
 *.obj
@@ -9,6 +10,14 @@ zig-out/
 *.so
 *.dll
 *.exe
+*.img
+*.tar
+*.iso
+
+# workdir
+workdir/
+isodir/
+memdisk/
 
 # Dependencies
 deps/
